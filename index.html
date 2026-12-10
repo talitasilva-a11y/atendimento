@@ -291,6 +291,8 @@ table.data-table tbody tr:hover{background:#FAFAFD;}
 .rel-table th:not(:first-child){text-align:right;}
 .rel-grp td{background:#F5F6FA;font-weight:700;color:#1C1F26;padding-top:9px;}
 .rel-up{color:#1F8A4C;font-weight:600;} .rel-down{color:#C2500F;font-weight:600;} .rel-muted{color:#8B8F9E;font-weight:400;}
+.rel-lista td{white-space:normal !important;text-align:left !important;vertical-align:top;}
+.rel-lista td:first-child{white-space:nowrap !important;}
 .rel-nota{font-size:10.5px;color:#6B7280;margin:6px 0 0;line-height:1.4;}
 .rel-parecer p.rel-alerta{border-left:4px solid #C2500F;background:#FFF1E8;padding:8px 10px;border-radius:6px;font-weight:600;}
 .rel-urgente td{background:#FFE9DD;}
@@ -2011,6 +2013,71 @@ function relMediaDia(lista){
   lista.forEach(r=>{ if(r._date) pares.add(String(r.agente||"").trim()+"|"+r._date.toDateString()); });
   return pares.size ? lista.length/pares.size : NaN;
 }
+/* Considerações da equipe de Qualidade de Atendimento (ficam a critério do gestor).
+   Regra: em cada dia trabalhado, exceto sábado, o agente deve ter 2 pausas de descanso (15 min cada)
+   e ao menos 1 pausa particular. Dia trabalhado = dia com qualquer registro do agente. */
+const REL_DESCANSOS_DIA = 2;
+const REL_NOTA_REGRAS = "Considerações da equipe de Qualidade de Atendimento; ficam a critério do gestor para tratar junto à equipe. "+
+  "Regra: duas pausas de descanso de 15 minutos por dia trabalhado e ao menos uma pausa particular; os sábados não entram na regra. "+
+  "Dia trabalhado é o dia em que o agente tem qualquer registro (chamadas, chat, satisfação, monitoria ou pausa). "+
+  "Um dia sem nenhuma pausa particular pode indicar ausência da posição sem registro de pausa.";
+const relDiaKey = d => d.getFullYear()+"-"+String(d.getMonth()+1).padStart(2,"0")+"-"+String(d.getDate()).padStart(2,"0");
+const relDiaTxt = k => { const q = k.split("-"); return q[2]+"/"+q[1]; };
+function relRegrasPausa(rows){
+  if(!rows.pau.length) return [];   /* sem dados de pausa no período, não há o que conferir */
+  const ag = new Map();
+  Object.keys(rows).forEach(lista=>rows[lista].forEach(r=>{
+    const a = String(r.agente||"").trim();
+    if(!a || !r._date || a.toLowerCase()==="chatbot" || String(r.setor||"").trim().toLowerCase()==="chatbot") return;
+    if(!ag.has(a)) ag.set(a, new Map());
+    const dias = ag.get(a), k = relDiaKey(r._date);
+    if(!dias.has(k)) dias.set(k, { desc:0, part:0, dow:r._date.getDay() });
+    if(lista==="pau"){
+      const t = String(r.tipo||"").toLowerCase();
+      if(t.includes("descanso")) dias.get(k).desc++;
+      if(t.includes("particular")) dias.get(k).part++;
+    }
+  }));
+  return Array.from(ag.entries()).map(([agente, dias])=>{
+    const uteis = Array.from(dias.entries()).filter(([k,d])=>d.dow!==6).sort((x,y)=>x[0]<y[0]?-1:1);
+    const menos = uteis.filter(([k,d])=>d.desc<REL_DESCANSOS_DIA).map(([k,d])=>({k, n:d.desc}));
+    const mais = uteis.filter(([k,d])=>d.desc>REL_DESCANSOS_DIA).map(([k,d])=>({k, n:d.desc}));
+    const semPart = uteis.filter(([k,d])=>d.part===0).map(([k])=>({k}));
+    return { agente, dias:uteis.length, ok:uteis.length-menos.length-mais.length, menos, mais, semPart };
+  }).filter(a=>a.dias>0)
+    .sort((x,y)=>(y.menos.length+y.mais.length+y.semPart.length)-(x.menos.length+x.mais.length+x.semPart.length) || x.agente.localeCompare(y.agente));
+}
+function relRegrasDetalhe(a){
+  const f = l => l.map(x=>relDiaTxt(x.k)+(x.n!=null ? " ("+x.n+")" : "")).join(", ");
+  const out = [];
+  if(a.menos.length) out.push(["Menos de 2 descansos (qtd. no dia)", f(a.menos)]);
+  if(a.mais.length) out.push(["Mais de 2 descansos (qtd. no dia)", f(a.mais)]);
+  if(a.semPart.length) out.push(["Sem pausa particular", f(a.semPart)]);
+  return out;
+}
+function relRegrasHtml(r, mesL){
+  if(!r.regras || !r.regras.length) return "";
+  const cel = (n,cls) => `<td class="rel-n ${n>0 ? cls : ""}">${fmtNum(n)}</td>`;
+  const comOc = r.regras.filter(a=>relRegrasDetalhe(a).length);
+  return `<h3 class="rel-h">Descansos e pausa particular por dia — ${mesL}</h3>
+    <p class="rel-nota">${esc(REL_NOTA_REGRAS)}</p>
+    <table class="rel-table"><thead><tr><th>Agente</th><th>Dias<br>trabalhados</th><th>Dias com 2<br>descansos</th><th>Dias com menos<br>de 2</th><th>Dias com mais<br>de 2</th><th>Dias sem pausa<br>particular</th></tr></thead>
+    <tbody>${r.regras.map(a=>`<tr><td><b>${esc(a.agente)}</b></td><td class="rel-n">${fmtNum(a.dias)}</td><td class="rel-n">${fmtNum(a.ok)}</td>${cel(a.menos.length,"rel-meta-baixo")}${cel(a.mais.length,"rel-meta-baixo")}${cel(a.semPart.length,"rel-meta-muito")}</tr>`).join("")}</tbody></table>
+    ${comOc.length ? `<table class="rel-table rel-lista" style="margin-top:8px"><thead><tr><th>Agente</th><th>Ocorrência</th><th>Dias</th></tr></thead>
+    <tbody>${comOc.map(a=>relRegrasDetalhe(a).map((d,i)=>`<tr><td>${i===0 ? `<b>${esc(a.agente)}</b>` : ""}</td><td>${d[0]}</td><td>${d[1]}</td></tr>`).join("")).join("")}</tbody></table>` : ""}`;
+}
+function relRegrasLinhas(r){
+  if(!r.regras || !r.regras.length) return [];
+  const L = [["Descansos e pausa particular por dia"], [REL_NOTA_REGRAS],
+    ["Agente","Dias trabalhados","Dias com 2 descansos","Dias com menos de 2","Dias com mais de 2","Dias sem pausa particular"]];
+  r.regras.forEach(a=>L.push([a.agente, a.dias, a.ok, a.menos.length, a.mais.length, a.semPart.length]));
+  const comOc = r.regras.filter(a=>relRegrasDetalhe(a).length);
+  if(comOc.length){
+    L.push([], ["Agente","Ocorrência","Dias"]);
+    comOc.forEach(a=>relRegrasDetalhe(a).forEach(d=>L.push([a.agente, d[0], d[1]])));
+  }
+  return L;
+}
 function relDados(tipo, alvo, mes, setor){
   const g = k => relRows(k, tipo, alvo, mes, setor);
   const rows = { rec:g('received'), made:g('made'), chat:g('chat'), perf:g('chatPerf'), sat:g('satisfaction'), mon:g('monitoring'), pau:g('pause') };
@@ -2270,6 +2337,27 @@ function relParecer(rel){
     }
   }
 
+  /* 6b. Considerações da equipe de Qualidade: descansos e pausa particular por dia */
+  if(rel.regras && rel.regras.length){
+    const dm = sum(rel.regras.map(a=>a.menos.length)), dM = sum(rel.regras.map(a=>a.mais.length)), sp = sum(rel.regras.map(a=>a.semPart.length));
+    const pre = `Considerações da equipe de Qualidade de Atendimento (a critério do gestor tratar junto à equipe): em ${mesL}, `;
+    if(dm+dM+sp>0){
+      const partes = [];
+      if(dm) partes.push(`${fmtNum(dm)} ${dm===1?"dia":"dias"} com menos de duas pausas de descanso`);
+      if(dM) partes.push(`${fmtNum(dM)} ${dM===1?"dia":"dias"} com mais de duas`);
+      if(sp) partes.push(`${fmtNum(sp)} ${sp===1?"dia":"dias"} sem nenhuma pausa particular (pode indicar ausência sem registro de pausa)`);
+      let t = pre + relLista(partes) + ".";
+      if(rel.tipo==="setor"){
+        const tot = a => a.menos.length+a.mais.length+a.semPart.length;
+        const conc = rel.regras.filter(a=>tot(a)>0).slice(0,3);
+        if(conc.length) t += ` Maior número de ocorrências: ${conc.map(a=>`${a.agente} (${tot(a)})`).join(", ")}.`;
+      }
+      p.push(t);
+    }else{
+      p.push(pre + `todos os dias trabalhados tiveram duas pausas de descanso e ao menos uma pausa particular.`);
+    }
+  }
+
   /* 7. Pontos positivos e de atenção (as pausas em falta grave já foram tratadas acima) */
   if(!temAnterior){
     p.push(`Não há dados de ${antL} para comparação; os números refletem apenas a competência selecionada.`);
@@ -2307,6 +2395,7 @@ function relMontar(tipo, alvo, mes, setor){
   const rel = { tipo, alvo, mes, ant, cur, prv, setorFixo: setor||"",
     agentes: tipo==="setor" ? relAgentes(cur.rows) : [],
     pausasTipo: relPausasPorTipo(cur.rows.pau), pausasTipoPrev: relPausasPorTipo(prv.rows.pau),
+    regras: relRegrasPausa(cur.rows),
     setores: tipo==="agente" ? (setor ? [setor] : Array.from(new Set(Object.values(cur.rows).flat().map(r=>String(r.setor||"").trim()).filter(Boolean))).sort()) : [] };
   rel.parecer = relParecer(rel);
   return rel;
@@ -2351,7 +2440,8 @@ function relDocHtml(r, parecerHtml, editavel){
     <table class="rel-table"><thead><tr><th>Indicador</th><th>${antL}</th><th>${mesL}</th><th>Variação</th><th>Avaliação</th><th>Meta</th></tr></thead><tbody>${linhasInd}</tbody></table>
     <p class="rel-nota">${REL_NOTA}</p>
     ${tabAgentes}
-    ${tabPausas}`;
+    ${tabPausas}
+    ${relRegrasHtml(r, mesL)}`;
 }
 const relParecerHtml = linhas => linhas.map(t=>`<p${t.indexOf("⚠")===0 ? ' class="rel-alerta"' : ""}>${esc(t)}</p>`).join("");
 function renderRelatorios(content){
@@ -2433,6 +2523,7 @@ function relSheetResumo(r, parecer){
     linhas.push([], ["Pausas por tipo"], ["Tipo","Quantidade","Tempo total","Média","Limite",`Falta grave (limite + ${PAUSA_TOLERANCIA_SEG}s)`,"% em falta grave"]);
     r.pausasTipo.forEach(t=>linhas.push([t.tipo, t.count, fmtSec(t.totalSec), fmtSec(t.media), t.limite?fmtSec(t.limite)+(t.alertOnly?" (alerta)":""):"", t.controlada?t.excedentesCount:"", isFinite(t.pctExc)?fmtPct(t.pctExc):""]));
   }
+  if(r.tipo==="agente" && r.regras.length) linhas.push([], ...relRegrasLinhas(r));
   const ws = XLSX.utils.aoa_to_sheet(linhas); ws['!cols'] = [{wch:22},{wch:48},{wch:16},{wch:16},{wch:14},{wch:20},{wch:8},{wch:30}];
   return ws;
 }
@@ -2457,6 +2548,10 @@ async function relBaixarExcel(todos){
         .concat(r.pausasTipo.map(t=>[t.tipo, t.count, fmtSec(t.totalSec), fmtSec(t.media), t.limite?fmtSec(t.limite)+(t.alertOnly?" (alerta)":""):"", t.controlada?t.excedentesCount:"", isFinite(t.pctExc)?fmtPct(t.pctExc):""]));
       const w3 = XLSX.utils.aoa_to_sheet(pt); w3['!cols'] = [{wch:28}].concat(new Array(6).fill({wch:16}));
       XLSX.utils.book_append_sheet(wb, w3, "Pausas por tipo");
+    }
+    if(r.tipo==="setor" && r.regras.length){
+      const w4 = XLSX.utils.aoa_to_sheet(relRegrasLinhas(r)); w4['!cols'] = [{wch:28},{wch:34},{wch:60},{wch:20},{wch:18},{wch:24}];
+      XLSX.utils.book_append_sheet(wb, w4, "Descanso e particular");
     }
     if(todos){
       const usados = new Set(wb.SheetNames.map(n=>n.toLowerCase()));
