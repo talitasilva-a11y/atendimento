@@ -12,7 +12,7 @@
 //
 // O que faz: envia ao Supabase a extração MAIS RECENTE da aba PROTOCOLOS e o conteúdo
 // das abas SALDO PROTOCOLOS e MOVIMENTO PROTOCOLOS. O nome do agente vai como o nome
-// curto da aba DE-PARA (e o setor da coluna C, se preenchida), mesmo que na aba PROTOCOLOS esteja o nome completo do sistema. Só reenvia quando algo mudou na
+// curto da aba DE-PARA (e o setor da coluna "Setor fixo", se preenchida), mesmo que na aba PROTOCOLOS esteja o nome completo do sistema. Só reenvia quando algo mudou na
 // planilha, para não regravar ~22 mil linhas a cada hora.
 // Para forçar um reenvio, execute a função reenviarProtocolosSupabase.
 // ============================================================
@@ -61,7 +61,7 @@ function enviarProtocolosSupabase(forcar) {
     // Se a aba não existir ou o nome não estiver nela, mantém o nome como está.
     const curtos = _protoNomesCurtos();
     const agente = v => { const t = texto(v); return t === null ? null : (curtos[_protoChaveNome(t)] || t.replace(/\s+/g, " ")); };
-    // Setor fixo do agente (coluna C da aba DE-PARA). Se estiver preenchido, vale no lugar
+    // Setor fixo do agente (coluna "Setor fixo" da aba DE-PARA). Se estiver preenchido, vale no lugar
     // do setor que vem do sistema. Vazio = mantém o setor da planilha.
     const setoresAgente = _protoSetoresAgente();
     const setorDe = (vAgente, vSetor) => {
@@ -224,14 +224,19 @@ function _protoNomesCurtos() {
   return mapa;
 }
 
-// Lê a aba DE-PARA: coluna A = nome no sistema, coluna C = setor fixo do agente (opcional).
-// Aceita também o nome curto (coluna B) como chave, caso a aba PROTOCOLOS já traga o nome curto.
+// Lê a coluna "Setor fixo" da aba DE-PARA (procurada pelo título, em qualquer posição).
+// Só os agentes com essa coluna preenchida são afetados; todos os outros seguem o setor do protocolo.
+// Chave = nome no sistema (coluna A) ou nome curto (coluna B).
 function _protoSetoresAgente() {
   const mapa = {};
   const aba = findSheetCaseInsensitive("DE-PARA");
   if (!aba) return mapa;
-  aba.getDataRange().getValues().slice(1).forEach(r => {
-    const setor = String(r[2] === null || r[2] === undefined ? "" : r[2]).trim();
+  const valores = aba.getDataRange().getValues();
+  if (!valores.length) return mapa;
+  const col = valores[0].map(h => String(h).trim().toLowerCase()).indexOf("setor fixo");
+  if (col === -1) return mapa;
+  valores.slice(1).forEach(r => {
+    const setor = String(r[col] === null || r[col] === undefined ? "" : r[col]).trim();
     if (!setor) return;
     [r[0], r[1]].forEach(n => {
       const nome = String(n === null || n === undefined ? "" : n).trim();
