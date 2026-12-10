@@ -291,8 +291,10 @@ table.data-table tbody tr:hover{background:#FAFAFD;}
 .rel-table th:not(:first-child){text-align:right;}
 .rel-grp td{background:#F5F6FA;font-weight:700;color:#1C1F26;padding-top:9px;}
 .rel-up{color:#1F8A4C;font-weight:600;} .rel-down{color:#C2500F;font-weight:600;} .rel-muted{color:#8B8F9E;font-weight:400;}
-.rel-lista td{white-space:normal !important;text-align:left !important;vertical-align:top;}
-.rel-lista td:first-child{white-space:nowrap !important;}
+.rel-table.rel-lista{table-layout:fixed;}
+.rel-lista th,.rel-lista td{text-align:left !important;white-space:normal !important;vertical-align:top;}
+.rel-lista th:nth-child(1){width:24%;} .rel-lista th:nth-child(2){width:30%;}
+.rel-lista td{line-height:1.45;}
 .rel-nota{font-size:10.5px;color:#6B7280;margin:6px 0 0;line-height:1.4;}
 .rel-parecer p.rel-alerta{border-left:4px solid #C2500F;background:#FFF1E8;padding:8px 10px;border-radius:6px;font-weight:600;}
 .rel-urgente td{background:#FFE9DD;}
@@ -2060,7 +2062,7 @@ function relRegrasHtml(r, mesL){
   const cel = (n,cls) => `<td class="rel-n ${n>0 ? cls : ""}">${fmtNum(n)}</td>`;
   const comOc = r.regras.filter(a=>relRegrasDetalhe(a).length);
   return `<h3 class="rel-h">Descansos e pausa particular por dia — ${mesL}</h3>
-    <p class="rel-nota">${esc(REL_NOTA_REGRAS)}</p>
+    <p class="rel-nota" style="margin-bottom:8px">${esc(REL_NOTA_REGRAS)}</p>
     <table class="rel-table"><thead><tr><th>Agente</th><th>Dias<br>trabalhados</th><th>Dias com 2<br>descansos</th><th>Dias com menos<br>de 2</th><th>Dias com mais<br>de 2</th><th>Dias sem pausa<br>particular</th></tr></thead>
     <tbody>${r.regras.map(a=>`<tr><td><b>${esc(a.agente)}</b></td><td class="rel-n">${fmtNum(a.dias)}</td><td class="rel-n">${fmtNum(a.ok)}</td>${cel(a.menos.length,"rel-meta-baixo")}${cel(a.mais.length,"rel-meta-baixo")}${cel(a.semPart.length,"rel-meta-muito")}</tr>`).join("")}</tbody></table>
     ${comOc.length ? `<table class="rel-table rel-lista" style="margin-top:8px"><thead><tr><th>Agente</th><th>Ocorrência</th><th>Dias</th></tr></thead>
